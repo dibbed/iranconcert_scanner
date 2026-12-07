@@ -162,3 +162,9 @@ python -m pytest -ra
 تست‌ها از Mock و صفحه HTML محلی استفاده می‌کنند و به حساب، کنسرت یا پرداخت واقعی متصل نمی‌شوند. CI مرورگر محلی را اجرا می‌کند. ساختار و قوانین فعلی سرویس به‌صورت زنده تأیید نشده‌اند.
 
 [Start here: use cases, examples and limitations](docs/START_HERE.md)
+
+## Layout safety
+
+Unknown or ambiguous seat layouts, duplicate row/seat identifiers, invalid seat attributes and ambiguous submit controls fail closed. Seat availability is checked again immediately before interaction. This reduces unsafe actions but does not establish compatibility with the current live website. Automatic submission remains disabled by default; review any action manually and respect the site's terms.
+
+See [local validation evidence](docs/VALIDATION_20261207.md).

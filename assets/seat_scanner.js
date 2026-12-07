@@ -12,6 +12,13 @@
     const CONFIG = __CONFIG__;
 
     const MARK_ATTR = "data-autoClicked";
+    // One documented DOM profile. Unknown/ambiguous layouts fail closed.
+    const DOM = Object.freeze({
+        rows: ".seatRow",
+        header: ".seatRowHeader",
+        chairs: '[class*="chair"]',
+        available: "chairActive"
+    });
     if (typeof window.__seatScannerStop === 'function') window.__seatScannerStop();
     let intervalId = null;
     let submitTimer = null;
@@ -30,7 +37,7 @@
 
     const toInt = (v) => {
         if (v == null) return NaN;
-        const m = toAsciiDigits(String(v)).match(/-?\d+/);
+        const m = toAsciiDigits(String(v)).trim().match(/^\d+$/);
         return m ? parseInt(m[0], 10) : NaN;
     };
 
@@ -42,9 +49,10 @@
     }
 
     function getRowNumber(rowEl) {
-        const idNum = toInt(rowEl.id || "");
+        const idMatch = toAsciiDigits(rowEl.id || "").match(/^(?:row)?(\d+)$/i);
+        const idNum = idMatch ? toInt(idMatch[1]) : NaN;
         if (!isNaN(idNum)) return idNum;
-        const hdr = rowEl.querySelector(".seatRowHeader");
+        const hdr = rowEl.querySelector(DOM.header);
         if (hdr) {
             const n = toInt(hdr.textContent);
             if (!isNaN(n)) return n;
@@ -54,7 +62,7 @@
 
     // فقط chairActive و کلیک‌نشده و فعال
     function isAvailable(seat) {
-        if (!seat.classList.contains("chairActive")) return false;
+        if (!seat.classList.contains(DOM.available)) return false;
         if (seat.getAttribute(MARK_ATTR) === "1") return false;
         if (seat.hasAttribute("disabled") || seat.getAttribute("aria-disabled") === "true") return false;
         return true;
@@ -63,10 +71,9 @@
     function getSeatNumber(seat) {
         // اولویت با attributeهایی مثل n یا data-n
         const nAttr = seat.getAttribute("n") ?? seat.getAttribute("data-n");
-        const byAttr = toInt(nAttr);
-        if (!isNaN(byAttr)) return byAttr;
-        // بعد متن
-        return toInt(seat.textContent);
+        // An explicitly present but invalid attribute must not be rescued
+        // by unrelated display text.
+        return nAttr !== null ? toInt(nAttr) : toInt(seat.textContent);
     }
 
     function startsAfterAisle(seat) {
@@ -78,7 +85,7 @@
 
     function getRowSeats(rowEl) {
         // فقط عناصر صندلی (هر چی کلاسش شامل "chair" هست) و نه header
-        return [...rowEl.querySelectorAll('[class*="chair"]')].filter(el => !el.classList.contains("seatRowHeader"));
+        return [...rowEl.querySelectorAll(DOM.chairs)].filter(el => !el.classList.contains("seatRowHeader"));
     }
 
     // تقسیم ردیف به «سگمنت»‌ها: بخش‌هایی بین راهروها
@@ -150,6 +157,9 @@
         if (group.some(seat => !seat.isConnected || !isAvailable(seat))) return false;
         try {
             for (const seat of group) {
+                if (!seat.isConnected || !isAvailable(seat)) {
+                    throw new Error("Seat changed during selection");
+                }
                 seat.setAttribute(MARK_ATTR, "1");
                 seat.click();
             }
@@ -167,14 +177,14 @@
     // پیدا کردن و کلیک روی دکمه «ثبت سفارش»
     function findSubmitButton() {
         if (CONFIG.SUBMIT_SELECTOR) {
-            const el = document.querySelector(CONFIG.SUBMIT_SELECTOR);
-            if (el) return el;
+            const matches = document.querySelectorAll(CONFIG.SUBMIT_SELECTOR);
+            return matches.length === 1 ? matches[0] : null;
         }
-        const byOnclick = document.querySelector('button[onclick*="IsValidSelectedSeats"]');
-        if (byOnclick) return byOnclick;
+        const byOnclick = document.querySelectorAll('button[onclick*="IsValidSelectedSeats"]');
+        if (byOnclick.length) return byOnclick.length === 1 ? byOnclick[0] : null;
         const byText = [...document.querySelectorAll("button, .btn, [role=button]")]
-            .find(b => (b.textContent || "").trim().includes("ثبت سفارش"));
-        return byText || null;
+            .filter(b => (b.textContent || "").trim().includes("ثبت سفارش"));
+        return byText.length === 1 ? byText[0] : null;
     }
 
     function submitAndStop() {
@@ -201,8 +211,21 @@
     function scanOnce() {
         if (submitted || completed) return;
 
-        const rows = [...document.querySelectorAll(".seatRow")];
-        const rowMap = new Map(rows.map(r => [getRowNumber(r), r]));
+        const rows = [...document.querySelectorAll(DOM.rows)];
+        const rowMap = new Map();
+        for (const row of rows) {
+            const number = getRowNumber(row);
+            const seatNumbers = getRowSeats(row).map(getSeatNumber);
+            if (!Number.isSafeInteger(number) || number < 1 || rowMap.has(number)
+                || seatNumbers.some(n => !Number.isSafeInteger(n) || n < 1)
+                || new Set(seatNumbers).size !== seatNumbers.length) {
+                completed = true;
+                window.__seatScannerStop(true);
+                console.warn("Unknown or ambiguous seating layout; review manually.");
+                return;
+            }
+            rowMap.set(number, row);
+        }
 
         const from = Math.max(1, CONFIG.ROW_FROM);
         const to = Math.min(36, CONFIG.ROW_TO);
