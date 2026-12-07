@@ -7,6 +7,8 @@ Helper Functions
 """
 
 import re
+import math
+from datetime import datetime
 from typing import Optional, Union
 
 
@@ -115,7 +117,13 @@ def is_valid_datetime_format(datetime_str: str) -> bool:
     
     # pattern برای فرمت YYYY-MM-DD HH:MM
     pattern = r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
-    return bool(re.match(pattern, datetime_str))
+    if not isinstance(datetime_str, str) or not re.fullmatch(pattern, datetime_str, flags=re.ASCII):
+        return False
+    try:
+        datetime.strptime(datetime_str, '%Y-%m-%d %H:%M')
+        return True
+    except ValueError:
+        return False
 
 
 def clean_text(text: str) -> str:
@@ -227,7 +235,9 @@ def parse_coordinates(coords_str: str) -> list:
         coords_str = to_ascii_digits(coords_str)
         
         # استخراج اعداد
-        numbers = [float(x.strip()) for x in coords_str.split(",") if x.strip()]
+        numbers = [float(x.strip()) for x in coords_str.split(",")]
+        if len(numbers) % 2 or not all(math.isfinite(n) for n in numbers):
+            return []
         
         # تبدیل به نقاط
         points = []
@@ -282,7 +292,7 @@ def get_polygon_centroid(points: list) -> Optional[tuple]:
         return None
     
     try:
-        area = calculate_polygon_area(points)
+        area = sum(points[i][0] * points[(i+1) % len(points)][1] - points[(i+1) % len(points)][0] * points[i][1] for i in range(len(points))) / 2
         if area == 0:
             return None
         

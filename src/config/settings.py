@@ -8,6 +8,23 @@ Configuration Settings
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
+
+def is_allowed_url(url: str) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        return (
+            parsed.scheme == "https"
+            and (host == "iranconcert.com" or host.endswith(".iranconcert.com"))
+            and not parsed.username and not parsed.password
+            and parsed.port in (None, 443)
+        )
+    except ValueError:
+        return False
 
 
 @dataclass
@@ -44,7 +61,7 @@ class SeatConfig:
     seat_to: Optional[int] = 31
     require_strict_adjacent: bool = True
     avoid_overlap_in_scan: bool = True
-    auto_submit: bool = True
+    auto_submit: bool = False
     submit_selector: Optional[str] = None
     before_submit_delay_ms: int = 400
 
@@ -80,7 +97,7 @@ class CookieConfig:
     domain: str = ".iranconcert.com"
     path: str = "/"
     http_only: bool = True
-    secure: bool = False
+    secure: bool = True
     same_site: str = "Lax"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -108,7 +125,7 @@ class ConfigModel:
     url: str = ""
     datetime: str = ""
     headful: bool = True
-    debug: bool = True
+    debug: bool = False
     use_persistent: bool = True
 
     # کوکی‌ها
@@ -135,31 +152,50 @@ class ConfigModel:
         Returns:
             لیست خطاهای validation (خالی اگه همه چی درست باشه)
         """
+        from ..utils.helpers import is_valid_datetime_format
         errors = []
-
-        # بررسی URL
-        if not self.url:
-            errors.append("URL is required")
-        elif not self.url.startswith(("http://", "https://")):
-            errors.append("URL must start with http:// or https://")
-
-        # بررسی datetime
-        if not self.datetime:
-            errors.append("Datetime is required")
-        # می‌تونیم regex validation هم اضافه کنیم
-
-        # بررسی seat config
-        if self.seat_config.row_from < 1:
-            errors.append("row_from must be >= 1")
-        if self.seat_config.row_to < self.seat_config.row_from:
+        if not is_allowed_url(self.url):
+            errors.append("URL must be HTTPS on iranconcert.com")
+        if not is_valid_datetime_format(self.datetime):
+            errors.append("Datetime must be a valid YYYY-MM-DD HH:MM value")
+        for key in ("headful", "debug", "use_persistent"):
+            if type(getattr(self, key)) is not bool:
+                errors.append(f"{key} must be a boolean")
+        seat = self.seat_config
+        for key in ("row_from", "row_to", "group_size", "groups_to_click", "scan_interval_ms"):
+            value = getattr(seat, key)
+            if type(value) is not int or value < 1:
+                errors.append(f"{key} must be a positive integer")
+        if type(seat.row_from) is int and type(seat.row_to) is int and seat.row_to < seat.row_from:
             errors.append("row_to must be >= row_from")
-        if self.seat_config.group_size < 1:
-            errors.append("group_size must be >= 1")
-
-        # بررسی timing
-        if self.timing.retries < 0:
-            errors.append("retries must be >= 0")
-
+        for key in ("seat_from", "seat_to"):
+            value = getattr(seat, key)
+            if value is not None and (type(value) is not int or value < 1):
+                errors.append(f"{key} must be a positive integer or null")
+        if type(seat.seat_from) is int and type(seat.seat_to) is int and seat.seat_to < seat.seat_from:
+            errors.append("seat_to must be >= seat_from")
+        for key in ("aisle_margin_px", "before_submit_delay_ms"):
+            value = getattr(seat, key)
+            if type(value) is not int or value < 0:
+                errors.append(f"{key} must be a nonnegative integer")
+        for key in ("require_strict_adjacent", "avoid_overlap_in_scan", "auto_submit"):
+            if type(getattr(seat, key)) is not bool:
+                errors.append(f"{key} must be a boolean")
+        for key, value in vars(self.timing).items():
+            if type(value) is not int or value < 0:
+                errors.append(f"timing.{key} must be a nonnegative integer")
+        if not isinstance(self.section_preferences, list) or not all(isinstance(x, str) for x in self.section_preferences):
+            errors.append("section_preferences must be a list of strings")
+        for cookie in self.cookies:
+            if not isinstance(cookie.name, str) or not cookie.name or not isinstance(cookie.value, str) or not cookie.value:
+                errors.append("Cookie name/value must be nonempty strings")
+            domain = cookie.domain.lstrip(".") if isinstance(cookie.domain, str) else ""
+            if domain and not is_allowed_url("https://" + domain):
+                errors.append("Cookie domain must belong to iranconcert.com")
+            if cookie.same_site not in ("Strict", "Lax", "None"):
+                errors.append("Invalid cookie sameSite")
+            if cookie.same_site == "None" and not cookie.secure:
+                errors.append("SameSite=None requires secure cookies")
         return errors
 
 
@@ -168,7 +204,7 @@ DEFAULT_CONFIG = ConfigModel(
     url="https://www.iranconcert.com/",
     datetime="2025-01-01 20:00",
     headful=True,
-    debug=True,
+    debug=False,
     use_persistent=True,
     cookies=[],
     section_preferences=[],
@@ -196,7 +232,7 @@ def create_cookie_from_dict(cookie_dict: Dict[str, Any]) -> CookieConfig:
         domain=cookie_dict.get("domain", ".iranconcert.com"),
         path=cookie_dict.get("path", "/"),
         http_only=cookie_dict.get("httpOnly", True),
-        secure=cookie_dict.get("secure", False),
+        secure=cookie_dict.get("secure", True),
         same_site=cookie_dict.get("sameSite", "Lax"),
     )
 
@@ -222,7 +258,7 @@ def create_seat_config_from_dict(seat_dict: Dict[str, Any]) -> SeatConfig:
         seat_to=seat_dict.get("SEAT_TO"),
         require_strict_adjacent=seat_dict.get("REQUIRE_STRICT_ADJACENT", True),
         avoid_overlap_in_scan=seat_dict.get("AVOID_OVERLAP_IN_SCAN", True),
-        auto_submit=seat_dict.get("AUTO_SUBMIT", True),
+        auto_submit=seat_dict.get("AUTO_SUBMIT", False),
         submit_selector=seat_dict.get("SUBMIT_SELECTOR"),
         before_submit_delay_ms=seat_dict.get("BEFORE_SUBMIT_DELAY_MS", 400),
     )

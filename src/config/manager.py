@@ -35,6 +35,7 @@ class ConfigManager:
         Args:
             config_path: مسیر فایل config (اختیاری)
         """
+        self.explicit_path = config_path is not None
         self.config_path = config_path or self._find_config_file()
         self._config: Optional[ConfigModel] = None
         
@@ -52,6 +53,10 @@ class ConfigManager:
         # اول توی همین پوشه دنبال config.py می‌گردیم
         current_dir = Path.cwd()
         
+        local_config = current_dir / "config.local.json"
+        if local_config.exists():
+            return str(local_config)
+
         # اولویت با config.py (فایل اصلی)
         config_py = current_dir / "config.py"
         if config_py.exists():
@@ -87,8 +92,16 @@ class ConfigManager:
         
         # بارگذاری از فایل config.py
         file_config = self._load_from_file()
-        if file_config:
-            config_dict.update(file_config)
+        if file_config is not None:
+            if not isinstance(file_config, dict):
+                raise ConfigurationError("Configuration must be a mapping")
+            for key, value in file_config.items():
+                if key in ("seat_config", "timing"):
+                    if not isinstance(value, dict):
+                        raise ConfigurationError(f"{key} must be a mapping")
+                    config_dict[key].update(value)
+                else:
+                    config_dict[key] = value
             log_debug("Merged file configuration")
         
         # بارگذاری از environment variables
@@ -98,15 +111,17 @@ class ConfigManager:
             log_debug("Merged environment configuration")
         
         # تبدیل به ConfigModel
-        self._config = self._dict_to_config_model(config_dict)
-        
-        # validation
-        errors = self._config.validate()
+        try:
+            candidate = self._dict_to_config_model(config_dict)
+            errors = candidate.validate()
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ConfigurationError("Invalid configuration structure") from exc
         if errors:
             error_msg = f"Configuration validation failed: {', '.join(errors)}"
             log_error(error_msg)
             raise ConfigurationError(error_msg)
         
+        self._config = candidate
         log_info("Configuration loaded successfully")
         return self._config
     
@@ -141,6 +156,8 @@ class ConfigManager:
         config_path = Path(self.config_path)
         
         if not config_path.exists():
+            if self.explicit_path:
+                raise ConfigurationError(f"Config file not found: {config_path}")
             log_warning(f"Config file not found: {config_path}")
             return None
         
@@ -150,11 +167,9 @@ class ConfigManager:
             elif config_path.suffix == ".json":
                 return self._load_from_json_file(config_path)
             else:
-                log_warning(f"Unsupported config file format: {config_path.suffix}")
-                return None
+                raise ConfigurationError(f"Unsupported config file format: {config_path.suffix}")
         except Exception as e:
-            log_error(f"Failed to load config from {config_path}: {e}")
-            return None
+            raise ConfigurationError(f"Failed to load config from {config_path}") from e
     
     def _load_from_python_file(self, config_path: Path) -> Dict[str, Any]:
         """بارگذاری از فایل Python"""
@@ -210,13 +225,16 @@ class ConfigManager:
                 if isinstance(config_key, tuple):
                     actual_key, value_type = config_key
                     if value_type == bool:
-                        env_config[actual_key] = env_value.lower() in ("true", "1", "yes", "on")
+                        normalized = env_value.strip().lower()
+                        if normalized not in ("true", "1", "yes", "on", "false", "0", "no", "off"):
+                            raise ConfigurationError(f"Invalid boolean: {env_key}")
+                        env_config[actual_key] = normalized in ("true", "1", "yes", "on")
                     else:
                         env_config[actual_key] = value_type(env_value)
                 else:
                     env_config[config_key] = env_value
                 
-                log_debug(f"Loaded from env: {env_key} = {env_value}")
+                log_debug(f"Loaded from env: {env_key}")
         
         return env_config
     
@@ -232,9 +250,11 @@ class ConfigManager:
         """
         # تبدیل کوکی‌ها
         cookies = []
-        for cookie_data in config_dict.get("cookies", []):
-            if isinstance(cookie_data, dict):
-                cookies.append(create_cookie_from_dict(cookie_data))
+        raw_cookies = config_dict.get("cookies", [])
+        if not isinstance(raw_cookies, list) or not all(isinstance(item, dict) for item in raw_cookies):
+            raise ConfigurationError("cookies must be a list of objects")
+        for cookie_data in raw_cookies:
+            cookies.append(create_cookie_from_dict(cookie_data))
         
         # تبدیل seat config
         seat_config_dict = config_dict.get("seat_config", {})
@@ -248,7 +268,7 @@ class ConfigManager:
             url=config_dict.get("url", ""),
             datetime=config_dict.get("datetime", ""),
             headful=config_dict.get("headful", True),
-            debug=config_dict.get("debug", True),
+            debug=config_dict.get("debug", False),
             use_persistent=config_dict.get("use_persistent", True),
             cookies=cookies,
             section_preferences=config_dict.get("section_preferences", []),
@@ -308,8 +328,10 @@ def get_config_manager(config_path: Optional[str] = None) -> ConfigManager:
     """
     global _global_config_manager
     
+    if config_path is not None:
+        return ConfigManager(config_path)
     if _global_config_manager is None:
-        _global_config_manager = ConfigManager(config_path)
+        _global_config_manager = ConfigManager()
     
     return _global_config_manager
 

@@ -12,31 +12,14 @@ CONFIG = {
     # اجرای مرورگر با UI (True) یا headless (False)
     "headful": True,
     # لاگ‌های کامل (کنسول/شبکه/کلیک‌ها) برای دیباگ
-    "debug": True,
+    "debug": False,
     # اگر بخوای از پروفایل پایدار کرومیوم استفاده کنی (کش/لوگین ذخیره می‌شه)
     "use_persistent": True,
     # --- کوکی‌ها ---
     # نکته بسیار مهم: برای جلوگیری از redirect به لاگین،
     # بهتره domain = ".iranconcert.com" و path = "/" باشه،
     # و مقدارها جدید/معتبر باشن (مستقیم از مرورگرت کپی کن).
-    "cookies": [
-        {
-            "name": "__arcsco",
-            "value": "YOUR_ARCSCO_COOKIE_VALUE_HERE",
-            "domain": ".iranconcert.com",  # پیشنهاد: دامنه ریشه با نقطه
-            "path": "/",  # پیشنهاد: ریشه
-            "httpOnly": True,
-            "secure": False,  # اگه سایت روی https-only بود، True بذار
-        },
-        {
-            "name": ".AspNetCore.Cookies",
-            "value": "YOUR_ASPNETCORE_COOKIE_VALUE_HERE",
-            "domain": "www.iranconcert.com",  # قبلاً گذاشته بودی www و path /user → موجب redirect می‌شد
-            "path": "/user",
-            "httpOnly": True,
-            "secure": True,
-        },
-    ],
+    "cookies": [],
     # --- اولویت سکشن‌ها (اختیاری) ---
     # خالی بذار تا خودش بزرگ‌ترین <area> را انتخاب کند (Auto-pick).
     "section_preferences": [
@@ -54,7 +37,7 @@ CONFIG = {
         "SEAT_TO": 31,  # تا
         "REQUIRE_STRICT_ADJACENT": True,  # دقیقاً پشت‌سرهم و چسبیده
         "AVOID_OVERLAP_IN_SCAN": True,  # گروه‌های هم‌پوشان انتخاب نشن
-        "AUTO_SUBMIT": True,  # بعد از پیدا کردن گروه، ثبت سفارش بزن
+        "AUTO_SUBMIT": False,  # بعد از پیدا کردن گروه، ثبت سفارش بزن
         "SUBMIT_SELECTOR": None,  # در صورت لزوم سلکتور سفارشی دکمه
         "BEFORE_SUBMIT_DELAY_MS": 400,
     },

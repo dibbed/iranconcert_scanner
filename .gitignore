@@ -182,3 +182,6 @@ config_production.py
 test-results/
 playwright-report/
 playwright/.cache/
+# Local-only browser profile and configuration
+.browser-profile/
+config.local.json

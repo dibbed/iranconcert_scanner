@@ -3,12 +3,11 @@
 # Author: dibbed
 
 # Core dependencies - وابستگی‌های اصلی
-playwright==1.43.0          # Browser automation - اتوماسیون مرورگر
+playwright>=1.43,<2          # Browser automation - اتوماسیون مرورگر
 fake-useragent>=1.4.0       # Random user agents - تولید user agent تصادفی
 
 # Development & Testing - توسعه و تست
 pytest>=7.0.0              # Testing framework - فریمورک تست
-pytest-asyncio>=0.21.0     # Async testing support - پشتیبانی تست async
 pytest-cov>=4.0.0          # Coverage reporting - گزارش پوشش تست
 
 # Optional dependencies - وابستگی‌های اختیاری

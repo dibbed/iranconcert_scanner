@@ -6,6 +6,7 @@ Browser Manager
 این ماژول مسئول راه‌اندازی، تنظیم و مدیریت browser هست
 """
 
+import asyncio
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
@@ -14,7 +15,7 @@ from playwright.async_api import Browser, BrowserContext, Page, async_playwright
 
 from ..config import ConfigModel
 from ..utils import BrowserError, log_debug, log_error, log_info, log_warning
-from .user_agent import get_chrome_user_agent, get_random_user_agent
+from ..config.settings import is_allowed_url
 
 
 class BrowserManager:
@@ -51,6 +52,11 @@ class BrowserManager:
 
     async def start(self):
         """شروع playwright و راه‌اندازی browser"""
+        if self.playwright is not None:
+            raise BrowserError("Browser manager already started")
+        errors = self.config.validate()
+        if errors:
+            raise BrowserError("Invalid browser configuration: " + ", ".join(errors))
         try:
             log_info("Starting browser...")
 
@@ -69,17 +75,22 @@ class BrowserManager:
 
             log_info("Browser started successfully")
 
-        except Exception as e:
-            log_error(f"Failed to start browser: {e}")
-            raise BrowserError(f"Browser startup failed: {e}") from e
+        except BaseException as e:
+            try:
+                await self.close()
+            except Exception:
+                log_warning("Cleanup after startup failure was incomplete")
+            if isinstance(e, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+                raise
+            raise BrowserError("Browser startup failed") from e
 
     async def _create_persistent_context(self):
         """ایجاد persistent context"""
         log_debug("Creating persistent context...")
 
         # مسیر user data directory
-        user_data_dir = Path("/tmp/iranconcert")
-        user_data_dir.mkdir(exist_ok=True)
+        user_data_dir = Path(__file__).resolve().parents[2] / ".browser-profile"
+        user_data_dir.mkdir(parents=True, exist_ok=True)
 
         # انتخاب user agent
         user_agent = self._get_user_agent()
@@ -91,16 +102,15 @@ class BrowserManager:
                 locale="fa-IR",
                 user_agent=user_agent,
                 viewport={"width": 1920, "height": 1080},
-                # تنظیمات اضافی برای جلوگیری از تشخیص bot
+                # Normal browser startup settings
                 args=[
                     "--no-first-run",
                     "--no-default-browser-check",
-                    "--disable-blink-features=AutomationControlled",
                 ],
             )
 
             log_debug(
-                f"Persistent context created with user agent: {user_agent[:50]}..."
+                "Persistent context created"
             )
 
         except Exception as e:
@@ -118,7 +128,6 @@ class BrowserManager:
                 args=[
                     "--no-first-run",
                     "--no-default-browser-check",
-                    "--disable-blink-features=AutomationControlled",
                 ],
             )
 
@@ -132,29 +141,16 @@ class BrowserManager:
                 viewport={"width": 1920, "height": 1080},
             )
 
-            log_debug(f"Regular browser created with user agent: {user_agent[:50]}...")
+            log_debug("Regular browser created")
 
         except Exception as e:
             log_error(f"Failed to create regular browser: {e}")
             raise BrowserError(f"Regular browser creation failed: {e}") from e
 
-    def _get_user_agent(self) -> str:
-        """انتخاب user agent مناسب"""
-        # اگه user agent سفارشی داده شده، از اون استفاده می‌کنیم
-        if self.config.user_agent:
-            log_debug(f"Using custom user agent: {self.config.user_agent[:50]}...")
-            return self.config.user_agent
-
-        # وگرنه یکی تصادفی انتخاب می‌کنیم
-        # ترجیح با Chrome چون بیشتر سایت‌ها باهاش مشکل ندارن
-        try:
-            user_agent = get_chrome_user_agent()
-            log_debug("Selected Chrome user agent")
-            return user_agent
-        except Exception:
-            # اگه مشکلی بود، یکی تصادفی
-            log_warning("Failed to get Chrome user agent, using random")
-            return get_random_user_agent()
+    def _get_user_agent(self) -> Optional[str]:
+        # Keep the actual browser identity by default. A caller may explicitly
+        # supply a compatibility override for an authorized use case.
+        return self.config.user_agent or None
 
     async def setup_cookies(self):
         """تنظیم کوکی‌ها"""
@@ -173,7 +169,10 @@ class BrowserManager:
                 # اگه domain مشخص نشده، از URL استفاده می‌کنیم
                 if not cookie_dict.get("domain"):
                     parsed_url = urlparse(self.config.url)
-                    cookie_dict["domain"] = parsed_url.hostname or "www.iranconcert.com"
+                    cookie_dict["domain"] = parsed_url.hostname
+                domain = cookie_dict.get("domain", "").lstrip(".")
+                if not is_allowed_url("https://" + domain):
+                    raise BrowserError("Cookie domain is outside the configured service")
 
                 playwright_cookies.append(cookie_dict)
 
@@ -183,9 +182,7 @@ class BrowserManager:
             log_info("Cookies set successfully")
 
         except Exception as e:
-            log_error(f"Failed to set cookies: {e}")
-            # کوکی‌ها critical نیستن، ادامه می‌دیم
-            log_warning("Continuing without cookies...")
+            raise BrowserError("Configured cookies could not be installed") from e
 
     async def navigate_to_url(self, url: Optional[str] = None) -> Page:
         """
@@ -199,8 +196,10 @@ class BrowserManager:
         """
         target_url = url or self.config.url
 
-        if not target_url:
-            raise BrowserError("No URL specified")
+        if not is_allowed_url(target_url):
+            raise BrowserError("Only HTTPS IranConcert URLs are supported")
+        if not self.page:
+            raise BrowserError("No page available")
 
         log_info(f"Navigating to: {target_url}")
 
@@ -209,7 +208,11 @@ class BrowserManager:
             await self.setup_cookies()
 
             # بعد به صفحه می‌ریم
-            await self.page.goto(target_url, wait_until="domcontentloaded")
+            response = await self.page.goto(target_url, wait_until="domcontentloaded")
+            if response is not None and response.status >= 400:
+                raise BrowserError(f"Navigation returned HTTP {response.status}")
+            if not is_allowed_url(self.page.url):
+                raise BrowserError("Navigation left the expected service")
 
             log_info("Navigation completed")
             return self.page
@@ -252,32 +255,24 @@ class BrowserManager:
         """بستن browser و تمیز کردن منابع"""
         log_info("Closing browser...")
 
-        try:
-            if self.page:
-                await self.page.close()
-                self.page = None
-
-            if self.context:
-                await self.context.close()
-                self.context = None
-
-            if self.browser:
-                await self.browser.close()
-                self.browser = None
-
-            if self.playwright:
-                await self.playwright.stop()
-                self.playwright = None
-
-            log_info("Browser closed successfully")
-
-        except Exception as e:
-            log_error(f"Error while closing browser: {e}")
-            # حتی اگه خطا باشه، منابع رو null می‌کنیم
-            self.page = None
-            self.context = None
-            self.browser = None
-            self.playwright = None
+        errors = []
+        cancelled = None
+        for attr, method in (("page", "close"), ("context", "close"), ("browser", "close"), ("playwright", "stop")):
+            resource = getattr(self, attr)
+            setattr(self, attr, None)
+            if resource is None:
+                continue
+            try:
+                await asyncio.wait_for(getattr(resource, method)(), timeout=10)
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+            except Exception as exc:
+                errors.append(f"{attr}: {type(exc).__name__}")
+        if cancelled is not None:
+            raise cancelled
+        if errors:
+            raise BrowserError("Browser cleanup incomplete: " + ", ".join(errors))
+        log_info("Browser closed successfully")
 
     def is_running(self) -> bool:
         """بررسی اینکه browser در حال اجرا هست یا نه"""

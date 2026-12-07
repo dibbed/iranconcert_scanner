@@ -12,8 +12,12 @@
     const CONFIG = __CONFIG__;
 
     const MARK_ATTR = "data-autoClicked";
+    if (typeof window.__seatScannerStop === 'function') window.__seatScannerStop();
     let intervalId = null;
+    let submitTimer = null;
     let submitted = false;
+    let completed = false;
+    let clickedGroups = 0;
 
     // حافظهٔ گروه‌هایی که قبلاً انتخاب شده‌اند (برای جلوگیری از کلیک تکراری بین چرخه‌ها)
     const clickedGroupsMemory = new Set();
@@ -143,15 +147,21 @@
     }
 
     function clickGroup(group, rowNum, key, nums) {
-        group.forEach(seat => {
-            seat.setAttribute(MARK_ATTR, "1");
-            seat.click();
-            try {
-                seat.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
-            } catch (e) { }
-        });
+        if (group.some(seat => !seat.isConnected || !isAvailable(seat))) return false;
+        try {
+            for (const seat of group) {
+                seat.setAttribute(MARK_ATTR, "1");
+                seat.click();
+            }
+        } catch (error) {
+            completed = true;
+            window.__seatScannerStop(true);
+            console.warn("Selection interrupted; review manually.", error);
+            return false;
+        }
         clickedGroupsMemory.add(key);
-        console.log(`✅ Row ${rowNum} — Seats ${nums.join(", ")} (consecutive & adjacent)`);
+        console.log(`Selection attempted: row ${rowNum}, seats ${nums.join(", ")}`);
+        return true;
     }
 
     // پیدا کردن و کلیک روی دکمه «ثبت سفارش»
@@ -168,29 +178,28 @@
     }
 
     function submitAndStop() {
-        if (submitted) return;
-        submitted = true;
+        if (submitted || submitTimer !== null) return;
+        window.__seatScannerStop();
         const btn = findSubmitButton();
-        if (!btn) {
-            console.warn("⚠️ Submit button not found. Scanner stopped, but not submitted.");
-            __seatScannerStop(true);
+        if (!btn || btn.disabled || btn.getAttribute("aria-disabled") === "true") {
+            console.warn("Submit button unavailable; review manually.");
             return;
         }
-        setTimeout(() => {
+        submitTimer = setTimeout(() => {
+            submitTimer = null;
+            if (submitted || !btn.isConnected || btn.disabled || btn.getAttribute("aria-disabled") === "true") return;
+            submitted = true;
             try {
                 btn.click();
-                btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
-                console.log("🛒 Submit button clicked successfully.");
-            } catch (e) {
-                console.warn("⚠️ Error clicking submit button:", e);
-            } finally {
-                __seatScannerStop(true);
+                console.log("Submit click attempted; verify the result manually.");
+            } catch (error) {
+                console.warn("Submit attempt uncertain; review manually.", error);
             }
         }, CONFIG.BEFORE_SUBMIT_DELAY_MS);
     }
 
     function scanOnce() {
-        if (submitted) return;
+        if (submitted || completed) return;
 
         const rows = [...document.querySelectorAll(".seatRow")];
         const rowMap = new Map(rows.map(r => [getRowNumber(r), r]));
@@ -198,7 +207,6 @@
         const from = Math.max(1, CONFIG.ROW_FROM);
         const to = Math.min(36, CONFIG.ROW_TO);
 
-        let clickedGroups = 0;
 
         for (let r = from; r <= to; r++) {
             const rowEl = rowMap.get(r);
@@ -206,10 +214,15 @@
 
             const groups = findConsecutiveGroupsInRow(rowEl, CONFIG.GROUP_SIZE, r);
             for (const { group, key, nums } of groups) {
-                clickGroup(group, r, key, nums);
+                if (!clickGroup(group, r, key, nums)) {
+                    if (completed) return;
+                    continue;
+                }
                 clickedGroups++;
                 if (clickedGroups >= CONFIG.GROUPS_TO_CLICK) {
+                    completed = true;
                     if (CONFIG.AUTO_SUBMIT) submitAndStop();
+                    else window.__seatScannerStop(true);
                     return;
                 }
             }
@@ -222,7 +235,11 @@
 
     // کنترل‌ها
     window.__seatScannerStop = function (loud = false) {
-        if (intervalId) {
+        if (submitTimer !== null) {
+            clearTimeout(submitTimer);
+            submitTimer = null;
+        }
+        if (intervalId !== null) {
             clearInterval(intervalId);
             intervalId = null;
         }
@@ -230,16 +247,16 @@
     };
 
     window.__seatScannerStart = function () {
-        if (submitted) {
-            console.log("⚠️ Already submitted; restart is not logical.");
+        if (submitted || completed) {
+            console.log("Selection limit reached or submission attempted; review manually before starting a new page.");
             return;
         }
         if (intervalId) {
             console.log("Scanner is already active.");
             return;
         }
-        scanOnce();
         intervalId = setInterval(scanOnce, CONFIG.SCAN_INTERVAL_MS);
+        scanOnce();
         console.log("▶️ Scanner started. To stop: __seatScannerStop()");
     };
 

@@ -2,9 +2,10 @@
 
 # 🎫 IranConcert Scanner
 
-<img src="https://img.shields.io/badge/python-3.8+-blue.svg">
-<img src="https://img.shields.io/badge/playwright-1.43.0-green.svg">
+<img src="https://img.shields.io/badge/python-3.10+-blue.svg">
+<img src="https://img.shields.io/badge/playwright-1.x-green.svg">
 <img src="https://img.shields.io/badge/license-MIT-blue.svg">
+[![CI](https://github.com/dibbed/iranconcert_scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/dibbed/iranconcert_scanner/actions/workflows/ci.yml)
 <img src="https://img.shields.io/badge/status-educational-yellow.svg">
 
 اسکنر خودکار برای سایت ایران کنسرت که صندلی‌های مورد نظرتون رو پیدا می‌کنه و رزرو می‌کنه.
@@ -15,11 +16,11 @@
 
 ## ✨ ویژگی‌ها
 
-- 🤖 **اسکن خودکار** صندلی‌های متوالی و چسبیده  
-- 🎯 **انتخاب هوشمند** بهترین section  
-- 🔄 **User Agent تصادفی** برای جلوگیری از تشخیص bot  
-- 🍪 **مدیریت کوکی** برای حفظ session  
-- 📊 **Logging کامل** برای عیب‌یابی  
+- 🤖 **اسکن خودکار** صندلی‌های متوالی و چسبیده
+- 🎯 **انتخاب هوشمند** بهترین section
+- استفاده از شناسه واقعی مرورگر به‌صورت پیش‌فرض
+- 🍪 **مدیریت کوکی** برای حفظ session
+- 📊 **Logging کامل** برای عیب‌یابی
 
 ---
 
@@ -27,8 +28,8 @@
 
 ```bash
 # کلون پروژه
-git clone https://github.com/dibbed/iranconcert-scanner.git
-cd iranconcert-scanner
+git clone https://github.com/dibbed/iranconcert_scanner.git
+cd iranconcert_scanner
 
 # نصب وابستگی‌ها
 pip install -r requirements.txt
@@ -60,17 +61,16 @@ CONFIG = {
         "ROW_TO": 35,
         "SEAT_FROM": 8,
         "SEAT_TO": 31,
-        "AUTO_SUBMIT": True
+        "AUTO_SUBMIT": False
     }
 }
 ```
 
-### 🍪 نحوه تنظیم کوکی‌ها:
+### تنظیمات محلی و ایمنی
 
-1. وارد سایت ایران کنسرت بشید  
-2. دکمه F12 رو بزنید و برید به تب **Application → Cookies**  
-3. کوکی‌های `__arcsco` و `.AspNetCore.Cookies` رو پیدا کنید  
-4. مقدارهاشون رو در `config.py` جایگزین کنید  
+از `config.local.json` (در Git نادیده گرفته می‌شود) یا `--config` برای تنظیمات محلی استفاده کنید. فقط فایل Python مورداعتماد خودتان را بارگذاری کنید. کوکی‌های واقعی را در Git ذخیره نکنید. مرورگر از پروفایل محلی `.browser-profile/` استفاده می‌کند. فقط آدرس HTTPS متعلق به سرویس پذیرفته می‌شود.
+
+ثبت سفارش خودکار به‌صورت پیش‌فرض غیرفعال است؛ انتخاب صندلی نیز پس از رسیدن به حد مشخص متوقف می‌شود. هیچ کلیک یا رزروی تأیید موفقیت محسوب نمی‌شود. نتیجه را در خود سایت بررسی کنید. استفاده فقط با رعایت قوانین پلتفرم و مجوز لازم است.
 
 ---
 
@@ -81,7 +81,7 @@ CONFIG = {
 python start.py
 
 # یا اجرای نسخه جدیدتر
-python src/main.py
+python -m src.main
 ```
 
 ---
@@ -136,14 +136,24 @@ tail -f logs/scanner_*.log
 
 ## ⚠️ هشدار قانونی
 
-> **این پروژه فقط برای اهداف آموزشی ساخته شده است.**  
+> **این پروژه فقط برای اهداف آموزشی ساخته شده است.**
 > **مسئولیت هرگونه استفاده عملی از آن، به‌عهده کاربر است.**
 
 ---
 
 <div align="center">
 
-👨‍💻 **نویسنده:** [dibbed](https://github.com/dibbed)  
+👨‍💻 **نویسنده:** [dibbed](https://github.com/dibbed)
 ⭐️ اگه پروژه واست مفید بود، یه ستاره بده! ❤️
 
 </div>
+## تست
+
+```bash
+python -m pytest -ra
+python -m playwright install chromium
+# TEST_BROWSER=1 برای تست مرورگر محلی (در PowerShell: $env:TEST_BROWSER='1')
+python -m pytest -ra
+```
+
+تست‌ها از Mock و صفحه HTML محلی استفاده می‌کنند و به حساب، کنسرت یا پرداخت واقعی متصل نمی‌شوند. CI مرورگر محلی را اجرا می‌کند. ساختار و قوانین فعلی سرویس به‌صورت زنده تأیید نشده‌اند.

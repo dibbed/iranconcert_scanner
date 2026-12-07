@@ -78,6 +78,7 @@ class JSInjector:
             
         except Exception as e:
             log_error(f"Failed to inject JavaScript: {e}")
+            await self.stop_scanner()
             return False
     
     async def _load_js_file(self) -> Optional[str]:
@@ -112,7 +113,13 @@ class JSInjector:
             log_debug(f"Config keys: {list(config_dict.keys())}")
             
             # جایگزینی __CONFIG__ با config واقعی
-            configured_js = js_code.replace("__CONFIG__", config_json)
+            marker = "const CONFIG = __CONFIG__;"
+            # The asset documents the token in a comment as well; only the
+            # actual declaration should be replaced.
+            declaration = "\n    " + marker
+            if js_code.count(declaration) != 1:
+                raise ScannerError("Scanner asset must contain one configuration declaration")
+            configured_js = js_code.replace(declaration, "\n    const CONFIG = " + config_json + ";", 1)
             
             return configured_js
             
@@ -134,15 +141,16 @@ class JSInjector:
                 }
             """)
             
-            missing_functions = [name for name, exists in functions_exist.items() if not exists]
+            required = ("seatScannerStart", "seatScannerStop", "clearSeatMemory")
+            missing_functions = [name for name in required if not isinstance(functions_exist, dict) or functions_exist.get(name) is not True]
             
             if missing_functions:
-                log_warning(f"Some scanner functions not available: {missing_functions}")
+                raise ScannerError(f"Missing scanner functions: {missing_functions}")
             else:
                 log_debug("All scanner functions verified successfully")
                 
         except Exception as e:
-            log_debug(f"Function verification failed: {e}")
+            raise ScannerError("Scanner function verification failed") from e
     
     async def start_scanner(self) -> bool:
         """شروع اسکن صندلی‌ها"""

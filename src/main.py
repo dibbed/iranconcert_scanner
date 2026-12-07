@@ -9,18 +9,22 @@ Author: dibbed
 GitHub: https://github.com/dibbed
 """
 
+import argparse
 import asyncio
+import os
 import sys
 from pathlib import Path
 
-# اضافه کردن src به path برای import ها
-current_dir = Path(__file__).parent
-sys.path.insert(0, str(current_dir))
+# Support both the module and the historical direct script entrypoint.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    __package__ = "src"
 
-from browser import BrowserManager, setup_instrumentation
-from config import load_config
-from scanner import AreaSelector, DateTimeHandler, JSInjector, SeatMapDetector
-from utils import (
+from playwright.async_api import TimeoutError as PWTimeoutError
+from .browser import BrowserManager, setup_instrumentation
+from .config import load_config
+from .scanner import AreaSelector, DateTimeHandler, JSInjector, SeatMapDetector
+from .utils import (
     log_critical,
     log_debug,
     log_error,
@@ -38,8 +42,9 @@ class IranConcertScanner:
     از بارگذاری config تا اجرای نهایی
     """
 
-    def __init__(self):
+    def __init__(self, config_path=None):
         """راه‌اندازی اولیه اسکنر"""
+        self.config_path = config_path
         self.config = None
         self.browser_manager = None
         self.page = None
@@ -85,7 +90,7 @@ class IranConcertScanner:
         log_info("Loading configuration...")
 
         try:
-            self.config = load_config()
+            self.config = load_config(self.config_path)
 
             # تنظیم logger بر اساس config
             setup_logger(
@@ -195,7 +200,7 @@ class IranConcertScanner:
 
                 log_info(f"Section selected: {area_info.get('part_id', 'unknown')}")
 
-            except Exception:
+            except PWTimeoutError:
                 # اگه area نداشتیم، ممکنه seat map مستقیم موجود باشه
                 log_debug("No map areas found, checking for direct seat map")
 
@@ -229,7 +234,7 @@ class IranConcertScanner:
 
                 try:
                     await self.page.wait_for_load_state("networkidle", timeout=8000)
-                except:
+                except PWTimeoutError:
                     pass
 
                 # کمی بیشتر scroll می‌کنیم
@@ -277,127 +282,38 @@ class IranConcertScanner:
         print(f"{Colors.CYAN}{'=' * 60}{Colors.END}\n")
 
     async def _wait_for_user(self):
-        """انتظار برای کاربر و کنترل scanner"""
-        log_debug("Starting interactive control mode...")
-
-        # رنگ‌های ANSI
-        class Colors:
-            RED = "\033[91m"
-            GREEN = "\033[92m"
-            YELLOW = "\033[93m"
-            BLUE = "\033[94m"
-            PURPLE = "\033[95m"
-            CYAN = "\033[96m"
-            WHITE = "\033[97m"
-            BOLD = "\033[1m"
-            END = "\033[0m"
-
-        def print_colored(text, color):
-            print(f"{color}{text}{Colors.END}")
-
-        def show_help():
-            print_colored("\n" + "=" * 60, Colors.CYAN)
-            print_colored("🎮 SCANNER CONTROL PANEL", Colors.BOLD + Colors.YELLOW)
-            print_colored("=" * 60, Colors.CYAN)
-            print_colored("Commands:", Colors.WHITE)
-            print_colored("  [s] - 🛑 Stop Scanner", Colors.RED)
-            print_colored("  [r] - ▶️  Restart Scanner", Colors.GREEN)
-            print_colored("  [c] - 🧹 Clear Memory", Colors.BLUE)
-            print_colored("  [h] - ❓ Show Help", Colors.PURPLE)
-            print_colored("  [q] - 🚪 Quit Program", Colors.YELLOW)
-            print_colored("=" * 60, Colors.CYAN)
-            print_colored("Enter command: ", Colors.WHITE, end="")
-
-        try:
-            show_help()
-
-            while True:
-                try:
-                    # دریافت input به صورت non-blocking
-                    import select
-                    import sys
-                    import termios
-                    import tty
-
-                    # تنظیم terminal برای خواندن کاراکتر واحد
-                    old_settings = termios.tcgetattr(sys.stdin)
-                    tty.setraw(sys.stdin.fileno())
-
-                    # انتظار برای input
-                    if select.select([sys.stdin], [], [], 0.1)[0]:
-                        command = sys.stdin.read(1).lower()
-                        termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old_settings)
-
-                        if command == "s":
-                            print_colored("\n🛑 Stopping scanner...", Colors.RED)
-                            await self.page.evaluate("__seatScannerStop()")
-                            print_colored("✅ Scanner stopped!", Colors.GREEN)
-
-                        elif command == "r":
-                            print_colored("\n▶️ Restarting scanner...", Colors.GREEN)
-                            await self.page.evaluate("__seatScannerStart()")
-                            print_colored("✅ Scanner restarted!", Colors.GREEN)
-
-                        elif command == "c":
-                            print_colored("\n🧹 Clearing memory...", Colors.BLUE)
-                            await self.page.evaluate("__clearSeatMemory()")
-                            print_colored("✅ Memory cleared!", Colors.GREEN)
-
-                        elif command == "h":
-                            show_help()
-                            continue
-
-                        elif command == "q":
-                            print_colored("\n🚪 Exiting program...", Colors.YELLOW)
-                            raise KeyboardInterrupt
-
-                        else:
-                            print_colored(
-                                f"\n❌ Unknown command: {command}", Colors.RED
-                            )
-
-                        print_colored(
-                            "\nEnter command (h for help): ", Colors.WHITE, end=""
-                        )
-                    else:
-                        termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old_settings)
-                        await asyncio.sleep(0.1)
-
-                except (ImportError, OSError):
-                    # Fallback برای سیستم‌هایی که termios ندارن (مثل Windows)
-                    print_colored("\n⌨️ Enter command: ", Colors.WHITE, end="")
-                    command = input().lower().strip()
-
-                    if command == "s" or command == "stop":
-                        print_colored("🛑 Stopping scanner...", Colors.RED)
-                        await self.page.evaluate("__seatScannerStop()")
-                        print_colored("✅ Scanner stopped!", Colors.GREEN)
-
-                    elif command == "r" or command == "restart":
-                        print_colored("▶️ Restarting scanner...", Colors.GREEN)
-                        await self.page.evaluate("__seatScannerStart()")
-                        print_colored("✅ Scanner restarted!", Colors.GREEN)
-
-                    elif command == "c" or command == "clear":
-                        print_colored("🧹 Clearing memory...", Colors.BLUE)
-                        await self.page.evaluate("__clearSeatMemory()")
-                        print_colored("✅ Memory cleared!", Colors.GREEN)
-
-                    elif command == "h" or command == "help":
-                        show_help()
-
-                    elif command == "q" or command == "quit":
-                        print_colored("🚪 Exiting program...", Colors.YELLOW)
-                        raise KeyboardInterrupt from None
-
-                    else:
-                        print_colored(f"❌ Unknown command: {command}", Colors.RED)
-                        print_colored("Type 'h' for help", Colors.PURPLE)
-
-        except KeyboardInterrupt:
-            print_colored("\n\n👋 Goodbye!", Colors.YELLOW)
-            log_info("User requested exit")
-            raise
+        """Poll an interactive terminal without blocking the browser event loop."""
+        if not sys.stdin.isatty():
+            log_info("No interactive terminal; closing scanner")
+            return
+        print("Commands: s=stop, r=restart, c=clear, h=help, q=quit")
+        injector = JSInjector(self.page)
+        while not self.page.is_closed():
+            command = None
+            if os.name == "nt":
+                import msvcrt
+                if msvcrt.kbhit():
+                    command = msvcrt.getwch().lower()
+                    if command == chr(3):
+                        raise KeyboardInterrupt
+            else:
+                import select
+                if select.select([sys.stdin], [], [], 0)[0]:
+                    line = sys.stdin.readline()
+                    if not line:
+                        return
+                    command = line.strip().lower()
+            if command in ("q", "quit"):
+                return
+            if command in ("s", "stop"):
+                await injector.stop_scanner(loud=True)
+            elif command in ("r", "restart"):
+                await injector.start_scanner()
+            elif command in ("c", "clear"):
+                await injector.clear_seat_memory()
+            elif command in ("h", "help"):
+                print("Commands: s=stop, r=restart, c=clear, h=help, q=quit")
+            await asyncio.sleep(0.1)
 
     async def _cleanup(self):
         """تمیز کردن منابع"""
@@ -411,13 +327,13 @@ class IranConcertScanner:
             log_warning(f"Error during cleanup: {e}")
 
 
-async def main():
+async def main(config_path=None):
     """
     تابع اصلی برنامه
 
     این تابع scanner رو راه‌اندازی می‌کنه و اجرا می‌کنه
     """
-    scanner = IranConcertScanner()
+    scanner = IranConcertScanner(config_path)
     await scanner.run()
 
 
@@ -427,8 +343,11 @@ def cli_main():
 
     این تابع برای اجرای برنامه از command line استفاده می‌شه
     """
+    parser = argparse.ArgumentParser(description="IranConcert educational scanner")
+    parser.add_argument("--config", help="Trusted local JSON or Python configuration file")
+    args = parser.parse_args()
     try:
-        asyncio.run(main())
+        asyncio.run(main(args.config))
     except KeyboardInterrupt:
         print("\n\033[93m👋 Goodbye!\033[0m")
     except Exception as e:
