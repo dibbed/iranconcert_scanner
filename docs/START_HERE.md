@@ -25,3 +25,12 @@ The project is an educational example, not a guarantee of reservation or entitle
 ## Feedback
 
 [Report installation friction or a reproducible issue](https://github.com/dibbed/iranconcert_scanner/issues/new/choose). Include OS, version, minimal reproduction and expected versus actual behavior. Never include API keys, personal data or production backups.
+
+
+## Verified first step (2026-12-07)
+
+```sh
+python start.py --help
+```
+
+Exited successfully in a fresh Python 3.12 environment. This verifies only CLI startup or the offline mock; it does not verify a real external service.
