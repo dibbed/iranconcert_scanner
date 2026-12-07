@@ -2,6 +2,9 @@
 
 # 🎫 IranConcert Scanner
 
+Educational Playwright seating-map inspection, guarded browser lifecycle and manual order submission by default. Offline fixtures do not verify the live ticketing service.
+
+
 <img src="https://img.shields.io/badge/python-3.10+-blue.svg">
 <img src="https://img.shields.io/badge/playwright-1.x-green.svg">
 <img src="https://img.shields.io/badge/license-MIT-blue.svg">
@@ -157,3 +160,5 @@ python -m pytest -ra
 ```
 
 تست‌ها از Mock و صفحه HTML محلی استفاده می‌کنند و به حساب، کنسرت یا پرداخت واقعی متصل نمی‌شوند. CI مرورگر محلی را اجرا می‌کند. ساختار و قوانین فعلی سرویس به‌صورت زنده تأیید نشده‌اند.
+
+[Start here: use cases, examples and limitations](docs/START_HERE.md)
